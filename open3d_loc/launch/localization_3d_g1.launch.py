@@ -1,16 +1,19 @@
 import os
+import sys
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import (DeclareLaunchArgument, EmitEvent, ExecuteProcess,
+                            IncludeLaunchDescription, RegisterEventHandler)
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.events import Shutdown
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
+from launch_ros.substitutions import FindPackagePrefix, FindPackageShare
 
 
 def generate_launch_description():
-    fast_lio_share = FindPackageShare('fast_lio')
     open3d_loc_share = FindPackageShare('open3d_loc')
     livox_share = FindPackageShare('livox_ros_driver2')
     use_sim_time = LaunchConfiguration('use_sim_time')
@@ -59,20 +62,15 @@ def generate_launch_description():
         condition=IfCondition(start_livox_driver)
     )
 
-    fast_lio_launch = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource([
-            PathJoinSubstitution([
-                fast_lio_share,
-                'launch',
-                'mapping.launch.py'
-            ])
-        ]),
-        launch_arguments={
-            'use_sim_time': use_sim_time,
-            'start_livox_driver': 'false',
-            'rviz': 'false'
-        }.items()
+    odometry = ExecuteProcess(
+        cmd=[sys.executable, PathJoinSubstitution([
+            FindPackagePrefix('point_lio'), 'lib', 'point_lio', 'odometry_backend.py',
+        ]), '--use-sim-time', use_sim_time],
+        name='sunray_odometry', output='screen',
     )
+    odometry_guard = RegisterEventHandler(OnProcessExit(target_action=odometry, on_exit=[
+        EmitEvent(event=Shutdown(reason='Selected odometry process exited')),
+    ]))
 
     open3d_loc_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([
@@ -110,7 +108,8 @@ def generate_launch_description():
         rviz_arg,
         map_file_arg,
         livox_launch,
-        fast_lio_launch,
+        odometry_guard,
+        odometry,
         open3d_loc_launch,
         rviz_node
     ])

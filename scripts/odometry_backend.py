@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 VARIABLE = "SUNRAY_ODOM_BACKEND"
+DEFAULT_BACKEND = "pointlio"
 LAUNCH_FILES = {
     "pointlio": ("point_lio", "drone3plot.launch.py"),
     "fastlio": ("fast_lio", "mapping.launch.py"),
@@ -27,7 +28,7 @@ def configured_backend(env_file=None):
             if delim and key.strip() == VARIABLE:
                 value = candidate.strip()
     if value is None:
-        return "pointlio"
+        return DEFAULT_BACKEND
     if value not in LAUNCH_FILES:
         raise ValueError(f"{VARIABLE}={value!r}: expected pointlio or fastlio")
     return value
@@ -47,7 +48,7 @@ def running_backend(state_dir):
         return None
 
 
-def launch_command(backend, fastlio_config=None):
+def launch_command(backend, fastlio_config=None, use_sim_time=None):
     package, launch = LAUNCH_FILES[backend]
     try:
         result = subprocess.run(["ros2", "pkg", "prefix", package], check=True,
@@ -62,6 +63,8 @@ def launch_command(backend, fastlio_config=None):
         argv.extend(["rviz:=false", "start_livox_driver:=false"])
         if fastlio_config:
             argv.append(f"config_file:={fastlio_config}")
+    if use_sim_time is not None:
+        argv.append(f"use_sim_time:={use_sim_time}")
     return argv
 
 
@@ -81,24 +84,39 @@ def run(argv, backend, state_dir):
         os.execvp(argv[0], argv)
 
 
+def default_state_root():
+    repo = os.getenv("DRONE3PLOT_STATE_ROOT") or os.getenv("SUNRAY_SLAM_ROOT")
+    if repo:
+        return Path(repo) / ".runtime"
+    source = Path(__file__).resolve()
+    if source.parent.name == "scripts":
+        return source.parents[1] / ".runtime"
+    return Path(os.getenv("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "sunray_slam"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--selected", action="store_true", help="print the configured backend without ROS")
     mode.add_argument("--preflight", action="store_true")
     mode.add_argument("--check-restart", action="store_true")
     mode.add_argument("--require-running", action="store_true")
     parser.add_argument("--fastlio-config")
+    parser.add_argument("--use-sim-time", choices=("true", "false"))
     args = parser.parse_args()
-    state_dir = Path(os.environ.get("SUNRAY_ODOM_RUNTIME_DIR")
-                     or Path(__file__).resolve().parents[1] / ".runtime" / "odometry")
+    root = default_state_root()
+    state_dir = Path(os.getenv("SUNRAY_ODOM_RUNTIME_DIR") or root / "odometry")
     try:
-        backend = configured_backend(os.environ.get("SUNRAY_ODOM_ENV_FILE"))
+        backend = configured_backend(os.getenv("SUNRAY_ODOM_ENV_FILE") or root / "odometry.env")
+        if args.selected:
+            print(backend)
+            return 0
         if args.require_running:
             active = running_backend(state_dir)
             if active != backend:
                 raise ValueError(f"requested {backend}, running {active or 'unverified'}; start the selected producer first")
             return 0
-        argv = launch_command(backend, args.fastlio_config)
+        argv = launch_command(backend, args.fastlio_config, args.use_sim_time)
         if args.preflight and running_backend(state_dir):
             raise ValueError("stop the current odometry producer before starting a new one")
         if args.check_restart:

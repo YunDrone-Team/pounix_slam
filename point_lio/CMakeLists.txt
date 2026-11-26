@@ -41,6 +41,7 @@ ament_target_dependencies(ekf_odometry_node rclcpp builtin_interfaces nav_msgs s
 
 install(TARGETS pointlio_mapping sunray_alignment ekf_odometry_node DESTINATION lib/${PROJECT_NAME})
 install(DIRECTORY launch config DESTINATION share/${PROJECT_NAME})
+install(PROGRAMS ../scripts/odometry_backend.py DESTINATION lib/${PROJECT_NAME})
 install(FILES LICENSE LICENSE.sunray LICENSE.ekf SUNRAY-README.md DESTINATION share/${PROJECT_NAME}/licenses)
 install(FILES include/IKFoM/LICENSE DESTINATION share/${PROJECT_NAME}/licenses/IKFoM)
 ament_package()

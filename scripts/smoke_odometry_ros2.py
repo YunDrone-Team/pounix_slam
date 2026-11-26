@@ -38,7 +38,8 @@ def room():
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('backend', choices=['pointlio', 'fastlio'])
+    p.add_argument('backend', nargs='?', choices=['pointlio', 'fastlio'],
+                   help='select an override; omit to exercise the real default')
     p.add_argument('--timeout', type=float, default=28)
     args = p.parse_args()
     # Never run this synthetic input alongside an operator's localization stack.
@@ -74,10 +75,13 @@ def main():
     pts = room()
     launcher = Path(__file__).with_name('odometry_backend.py')
     with tempfile.TemporaryDirectory(prefix='sunray-smoke-') as tmp, tempfile.TemporaryFile() as logs:
+        env = os.environ | {'SUNRAY_ODOM_RUNTIME_DIR': tmp,
+                            'SUNRAY_ODOM_ENV_FILE': str(Path(tmp) / 'odometry.env')}
+        env.pop('SUNRAY_ODOM_BACKEND', None)
+        if args.backend:
+            env['SUNRAY_ODOM_BACKEND'] = args.backend
         process = subprocess.Popen([sys.executable, str(launcher)], cwd=tmp, start_new_session=True,
-                                   stdout=logs, stderr=logs, env=os.environ | {
-                                       'SUNRAY_ODOM_BACKEND': args.backend, 'SUNRAY_ODOM_RUNTIME_DIR': tmp,
-                                   })
+                                   stdout=logs, stderr=logs, env=env)
         try:
             deadline = time.monotonic() + args.timeout
             next_imu = next_scan = time.monotonic()
@@ -86,18 +90,26 @@ def main():
                     raise RuntimeError(f'launcher exited: {process.returncode}')
                 now = time.monotonic()
                 if now >= next_imu:
-                    msg = Imu(); msg.header.stamp = stamp(time.time_ns()); msg.header.frame_id = 'livox_frame'
+                    msg = Imu()
+                    msg.header.stamp = stamp(time.time_ns())
+                    msg.header.frame_id = 'livox_frame'
                     msg.linear_acceleration.z = 1.0
                     imu.publish(msg)
                     next_imu = max(next_imu + .005, now)
                 if now >= next_scan:
                     ns = time.time_ns() - 100_000_000
-                    msg = CustomMsg(); msg.header.stamp = stamp(ns); msg.header.frame_id = 'livox_frame'
-                    msg.timebase = ns; msg.points = pts; msg.point_num = len(pts)
+                    msg = CustomMsg()
+                    msg.header.stamp = stamp(ns)
+                    msg.header.frame_id = 'livox_frame'
+                    msg.timebase = ns
+                    msg.points = pts
+                    msg.point_num = len(pts)
                     lidar.publish(msg)
                     next_scan = max(next_scan + .10, now)
                 rclpy.spin_once(node, timeout_sec=.001)
-            print(args.backend, counts, flush=True)
+            expected = args.backend or 'pointlio'
+            assert (Path(tmp) / 'producer.lock').read_text().strip() == expected
+            print(expected, counts, flush=True)
             assert min(counts.values()) >= 8, 'missing odometry or registered cloud'
             assert not errors, errors[:4]
             for _ in range(2):
