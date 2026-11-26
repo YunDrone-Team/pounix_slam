@@ -3,6 +3,8 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sunray_env.sh"
 source_ros_env
+ODOM_LAUNCHER="${SUNRAY_SLAM_ROOT}/scripts/odometry_backend.py"
+python3 "${ODOM_LAUNCHER}" --preflight
 
 LIVOX_TOPIC_WAIT_TIMEOUT_SEC="${LIVOX_TOPIC_WAIT_TIMEOUT_SEC:-300}"
 LIVOX_SETTLE_SEC="${LIVOX_SETTLE_SEC:-10}"
@@ -139,14 +141,15 @@ record_timing livox_messages_ready
 report_stage livox_messages_ready 45
 sleep "${LIVOX_SETTLE_SEC}"
 record_timing livox_settle_complete
-start_group fastlio 'exec ros2 launch fast_lio mapping.launch.py rviz:=false start_livox_driver:=false'
+start_group fastlio "exec python3 $(printf '%q' "${ODOM_LAUNCHER}")"
 record_timing fastlio_started
 report_stage fastlio_initializing 55
 if [[ -n "${FASTLIO_READY_PROBE}" && -f "${FASTLIO_READY_PROBE}" ]]; then
-  log "waiting for validated FAST-LIO output"
+  log "waiting for validated odometry output"
   python3 "${FASTLIO_READY_PROBE}" --timeout "${FASTLIO_READY_WAIT_SEC}"
 else
   wait_for_topic_message /Odometry_loc "${FASTLIO_READY_WAIT_SEC}"
+  wait_for_topic_message /Odometry_loc_high_freq "${FASTLIO_READY_WAIT_SEC}"
   wait_for_topic_message /cloud_registered_1 "${FASTLIO_READY_WAIT_SEC}"
 fi
 write_ready_marker

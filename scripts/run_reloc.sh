@@ -3,6 +3,7 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sunray_env.sh"
 source_ros_env
+ODOM_LAUNCHER="${SUNRAY_SLAM_ROOT}/scripts/odometry_backend.py"
 
 RELOC_MAP_FILE="${RELOC_MAP_FILE:-${SUNRAY_SLAM_ROOT}/data/office.ply}"
 RELOC_TOPIC_WAIT_TIMEOUT_SEC="${RELOC_TOPIC_WAIT_TIMEOUT_SEC:-300}"
@@ -214,13 +215,14 @@ STARTED_PRIVATE_FASTLIO=false
 USING_EXISTING_FASTLIO=false
 if is_truthy "${RELOC_USE_EXISTING_FASTLIO}"; then
   if wait_for_fastlio_ready_marker "${RELOC_EXISTING_FASTLIO_WAIT_SEC}" && \
+    python3 "${ODOM_LAUNCHER}" --require-running && \
     existing_fastlio_ready "${RELOC_EXISTING_FASTLIO_PROBE_SEC}"; then
     record_timing existing_fastlio_ready
     report_stage fastlio_ready 70
-    log "using existing FAST-LIO Livox/odometry topics"
+    log "using existing Livox/odometry topics from the selected backend"
     USING_EXISTING_FASTLIO=true
   elif is_truthy "${RELOC_ALLOW_PRIVATE_FASTLIO}"; then
-    log "existing FAST-LIO topics not ready; falling back to private Livox/FAST-LIO"
+    log "existing odometry topics not ready; checking private startup of the selected backend"
     STARTED_PRIVATE_FASTLIO=true
   else
     log "existing FAST-LIO topics not ready and private fallback is disabled"
@@ -229,6 +231,7 @@ if is_truthy "${RELOC_USE_EXISTING_FASTLIO}"; then
 fi
 
 if [[ "${USING_EXISTING_FASTLIO}" != "true" ]]; then
+  python3 "${ODOM_LAUNCHER}" --preflight --fastlio-config "${RELOC_FASTLIO_CONFIG_FILE}"
   STARTED_PRIVATE_FASTLIO=true
   start_group livox 'exec ros2 launch livox_ros_driver2 msg_MID360s_launch.py'
   record_timing livox_started
@@ -241,7 +244,7 @@ if [[ "${USING_EXISTING_FASTLIO}" != "true" ]]; then
   sleep "${RELOC_LIVOX_SETTLE_SEC}"
   record_timing livox_settle_complete
 
-  start_group fastlio "exec ros2 launch fast_lio mapping.launch.py rviz:=false start_livox_driver:=false config_file:='${RELOC_FASTLIO_CONFIG_FILE}'"
+  start_group fastlio "exec python3 $(printf '%q' "${ODOM_LAUNCHER}") --fastlio-config $(printf '%q' "${RELOC_FASTLIO_CONFIG_FILE}")"
   record_timing fastlio_started
   wait_for_topic /Odometry_loc "${RELOC_TOPIC_WAIT_TIMEOUT_SEC}"
   wait_for_topic /cloud_registered_1 "${RELOC_TOPIC_WAIT_TIMEOUT_SEC}"

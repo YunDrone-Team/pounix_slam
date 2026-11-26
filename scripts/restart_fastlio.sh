@@ -3,6 +3,8 @@ set -euo pipefail
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/sunray_env.sh"
 source_ros_env
+ODOM_LAUNCHER="${SUNRAY_SLAM_ROOT}/scripts/odometry_backend.py"
+python3 "${ODOM_LAUNCHER}" --check-restart
 
 log() {
   printf '[sunray-fastlio-restart] %s\n' "$*"
@@ -36,7 +38,7 @@ stop_fastlio() {
 
 start_fastlio() {
   local pid_file="${SUNRAY_RUN_DIR}/fastlio.pid"
-  setsid bash -lc 'exec ros2 launch fast_lio mapping.launch.py rviz:=false start_livox_driver:=false' >>"${SUNRAY_LOG_DIR}/fastlio.log" 2>&1 &
+  setsid python3 "${ODOM_LAUNCHER}" >>"${SUNRAY_LOG_DIR}/fastlio.log" 2>&1 &
   local pid=$!
   printf '%s\n' "${pid}" > "${pid_file}"
   log "started fastlio pgid=${pid}"
