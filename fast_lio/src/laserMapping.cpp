@@ -167,6 +167,19 @@ struct HighFrequencyOdometryState
 
 HighFrequencyOdometryState high_freq_odom;
 mutex high_freq_odom_mutex;
+std::int64_t last_high_freq_publish_ns = 0;
+
+// Caller holds high_freq_odom_mutex, so lidar corrections and IMU callbacks
+// cannot publish the same sensor stamp or send a delayed result out of order.
+void publish_new_high_frequency_odom(
+    const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr &publisher,
+    const nav_msgs::msg::Odometry &odom)
+{
+    const auto stamp_ns = rclcpp::Time(odom.header.stamp).nanoseconds();
+    if (stamp_ns <= last_high_freq_publish_ns) return;
+    publisher->publish(odom);
+    last_high_freq_publish_ns = stamp_ns;
+}
 
 V3D imu_acceleration(const sensor_msgs::msg::Imu &imu)
 {
@@ -268,8 +281,8 @@ void anchor_high_frequency_odometry(
             odom = make_high_frequency_odometry(high_freq_odom.previous_gyro);
             should_publish = true;
         }
+        if (should_publish) publish_new_high_frequency_odom(publisher, odom);
     }
-    if (should_publish) publisher->publish(odom);
 }
 
 void SigHandle(int sig)
@@ -505,7 +518,6 @@ void imu_cbk(
 
     // 高频里程计：缓存 IMU 供激光帧锚定后回放，并就地外推发布一帧位姿。
     nav_msgs::msg::Odometry high_freq_message;
-    bool publish_high_freq = false;
     {
         lock_guard<mutex> lock(high_freq_odom_mutex);
         if (!high_freq_odom.imu_history.empty() &&
@@ -514,15 +526,15 @@ void imu_cbk(
             // 时间回跳（重启或时钟调整），历史作废，等下一次激光帧重新锚定。
             high_freq_odom.imu_history.clear();
             high_freq_odom.initialized = false;
+            last_high_freq_publish_ns = 0;
         }
         high_freq_odom.imu_history.push_back(msg);
         while (high_freq_odom.imu_history.size() > 2 &&
                timestamp - get_time_sec(high_freq_odom.imu_history.front()->header.stamp) > 2.0)
             high_freq_odom.imu_history.pop_front();
-        publish_high_freq = propagate_high_frequency_odometry(*msg, high_freq_message);
+        if (propagate_high_frequency_odometry(*msg, high_freq_message))
+            publish_new_high_frequency_odom(high_freq_publisher, high_freq_message);
     }
-    if (publish_high_freq)
-        high_freq_publisher->publish(high_freq_message);
 
     mtx_buffer.lock();
 

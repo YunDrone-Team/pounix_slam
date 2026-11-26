@@ -1,0 +1,79 @@
+pointlio_mapping:
+  ros__parameters:
+    common:
+      lid_topic: /livox/lidar_aligned
+      imu_topic: /livox/imu_aligned
+      con_frame: false
+      con_frame_num: 1
+      cut_frame: false
+      cut_frame_time_interval: 0.1
+      time_diff_lidar_to_imu: 0.0
+      time_rewind_reset_threshold: 1.0
+      max_lidar_buffer: 5
+    preprocess:
+      lidar_type: 1
+      scan_line: 4
+      timestamp_unit: 3
+      blind: 0.5
+    mapping:
+      imu_en: true
+      extrinsic_est_en: false
+      imu_time_inte: 0.005
+      lidar_time_inte: 0.1
+      satu_acc: 3.0
+      satu_gyro: 35.0
+      acc_norm: 1.0
+      lidar_meas_cov: 0.01
+      imu_meas_acc_cov: 0.01
+      imu_meas_omg_cov: 0.01
+      acc_cov_output: 500.0
+      gyr_cov_output: 1000.0
+      b_acc_cov: 0.0001
+      b_gyr_cov: 0.0001
+      gyr_cov_input: 0.01
+      acc_cov_input: 0.1
+      plane_thr: 0.1
+      match_s: 81.0
+      ivox_grid_resolution: 0.5
+      dynamic_removal_enable: true
+      dynamic_removal_min_hits: 2
+      dynamic_removal_voxel_size: 0.0
+      dynamic_removal_ttl_frames: 100
+      gravity:
+      - 0.0
+      - 0.0
+      - -9.81
+      gravity_init:
+      - 0.0
+      - 0.0
+      - -9.81
+      extrinsic_T:
+      - -0.011
+      - -0.02329
+      - 0.04412
+      extrinsic_R:
+      - 1.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+    odometry:
+      pub_topic: /Odometry_loc
+      publish_odometry_without_downsample: false
+      publish_odom_max_freq: 200.0
+      body_align_topic: /sunray/pointlio_body_align
+      publish_pose_in_body_frame: true
+    publish:
+      path_en: false
+      scan_publish_en: true
+      scan_bodyframe_pub_en: false
+      publish_tf_en: true
+      path_pub_freq: 1.0
+      path_max_poses: 1000
+    pcd_save:
+      pcd_save_en: false
+      interval: -1

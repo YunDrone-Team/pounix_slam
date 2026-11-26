@@ -1,0 +1,10 @@
+.git
+.runtime
+**/.git
+**/.runtime
+**/build
+**/install
+**/__pycache__
+*.bag
+*.db3
+*.mcap

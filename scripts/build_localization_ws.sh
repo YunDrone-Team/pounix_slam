@@ -19,6 +19,7 @@ require_dir() {
 }
 
 require_dir "${FAST_LIO_ROOT}"
+require_dir "${SUNRAY_SLAM_ROOT}/point_lio"
 require_dir "${OPEN3D_LOC_ROOT}"
 require_dir "${LIVOX_ROOT}"
 require_dir "${LIVOX_SDK2_ROOT}"
@@ -69,6 +70,7 @@ fi
 mkdir -p "${SRC_DIR}"
 rm -f "${SRC_DIR}/FAST_LIO"
 ln -sfn "${FAST_LIO_ROOT}" "${SRC_DIR}/fast_lio"
+ln -sfn "${SUNRAY_SLAM_ROOT}/point_lio" "${SRC_DIR}/point_lio"
 ln -sfn "${OPEN3D_LOC_ROOT}" "${SRC_DIR}/open3d_loc"
 rm -rf "${LIVOX_WS_ROOT}"
 rsync -a \
@@ -89,7 +91,7 @@ source "${ROS_SETUP_BASH}"
 set -u
 
 cd "${LOCALIZATION_WS_ROOT}"
-cmake_args=(-DROS_EDITION=ROS2)
+cmake_args=(-DROS_EDITION=ROS2 "-DCMAKE_BUILD_TYPE=${SUNRAY_CMAKE_BUILD_TYPE:-Release}")
 if [[ -n "${ROS_DISTRO:-}" ]]; then
   cmake_args+=("-DDISTRO_ROS=${ROS_DISTRO}")
 fi
