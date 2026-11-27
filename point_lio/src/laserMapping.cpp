@@ -11,10 +11,12 @@
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
 #include "li_initialization.h"
+#include "preview_interpolation.hpp"
 #include <malloc.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <cstdint>
+#include <cstring>
 #include <cmath>
 #include <memory>
 #include <atomic>
@@ -339,6 +341,67 @@ void publish_init_map(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::Sh
 
 PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
 PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
+// Visualization never changes estimator points, voxel sizes or map updates.
+static std::vector<sunray_preview::Pose> preview_poses;
+static bool preview_active = false;
+static void capture_preview_pose(double stamp)
+{
+    if (!preview_active || !std::isfinite(stamp) || preview_poses.size() >= 12002) return;
+    if (!preview_poses.empty() && stamp <= preview_poses.back().time) return;
+    const M3D rotation = use_imu_as_input ? kf_input.x_.rot : kf_output.x_.rot;
+    const V3D position = use_imu_as_input ? kf_input.x_.pos : kf_output.x_.pos;
+    const M3D extrinsic_r = extrinsic_est_en
+        ? (use_imu_as_input ? kf_input.x_.offset_R_L_I : kf_output.x_.offset_R_L_I) : Lidar_R_wrt_IMU;
+    const V3D extrinsic_t = extrinsic_est_en
+        ? (use_imu_as_input ? kf_input.x_.offset_T_L_I : kf_output.x_.offset_T_L_I) : Lidar_T_wrt_IMU;
+    preview_poses.push_back({stamp, Eigen::Quaterniond(rotation * extrinsic_r).normalized(),
+                             rotation * extrinsic_t + position});
+}
+static void publish_preview(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher)
+{
+    if (!preview_active || preview_poses.size() < 2 || !feats_undistort) return;
+    constexpr size_t max_points = 12000;
+    constexpr size_t point_step = 3 * sizeof(float);
+    const size_t count = feats_undistort->size();
+    if (count == 0) return;
+    const size_t stride = (count + max_points - 1) / max_points;
+    const size_t phase = static_cast<size_t>(std::llround(lidar_end_time * 1000)) % stride;
+
+    sensor_msgs::msg::PointCloud2 message;
+    // Store XYZ directly; avoid constructing and copying a PCL cloud on the estimator thread.
+    message.data.resize(((count + stride - 1) / stride) * point_step);
+    message.point_step = point_step;
+    message.height = 1;
+    message.is_bigendian = false;
+    message.is_dense = true;
+    message.fields.resize(3);
+    for (size_t axis = 0; axis < 3; ++axis) {
+        auto& field = message.fields[axis];
+        field.name.assign(1, "xyz"[axis]);
+        field.offset = axis * sizeof(float);
+        field.datatype = sensor_msgs::msg::PointField::FLOAT32;
+        field.count = 1;
+    }
+    size_t bytes = 0;
+    for (size_t i = phase; i < count; i += stride) {
+        const auto& p = feats_undistort->points[i];
+        Eigen::Vector3d world;
+        if (!sunray_preview::transform(preview_poses, Measures.lidar_beg_time + p.curvature / 1000.0,
+                                       Eigen::Vector3d(p.x, p.y, p.z), world)) continue;
+        const float xyz[3] = {static_cast<float>(world.x()), static_cast<float>(world.y()),
+                              static_cast<float>(world.z())};
+        std::memcpy(message.data.data() + bytes, xyz, point_step);
+        bytes += point_step;
+    }
+    if (!bytes) return;
+    message.width = bytes / point_step;
+    message.row_step = bytes;
+    message.data.resize(bytes);
+    message.header.frame_id = "camera_init";
+    message.header.stamp = message_stamp(lidar_end_time);
+    publisher->publish(message);
+}
+
 void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr & pubLaserCloudFullRes)
 {
     if (scan_pub_en)
@@ -623,6 +686,12 @@ int main(int argc, char** argv)
     }
     auto sub_imu = node->create_subscription<sensor_msgs::msg::Imu>(
         imu_topic, rclcpp::SensorDataQoS().keep_last(400), imu_cbk);
+    const bool preview_enabled = node->declare_parameter<bool>("preview_dense_enabled", true);
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubPreview;
+    if (preview_enabled) {
+        pubPreview = node->create_publisher<sensor_msgs::msg::PointCloud2>(
+            "/cloud_registered_preview", rclcpp::SensorDataQoS().keep_last(1));
+    }
     auto pubLaserCloudFullRes = node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_1", 5);
     auto pubLaserCloudFullRes_body = node->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body_1", 5);
     auto pubLaserCloudMap = node->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1);
@@ -823,6 +892,12 @@ int main(int argc, char** argv)
                 continue;
             }
 
+            preview_active = pubPreview && pubPreview->get_subscription_count() > 0;
+            preview_poses.clear();
+            if (preview_active) {
+                preview_poses.reserve(12002);
+                capture_preview_pose(time_predict_last_const);
+            }
             /*** ICP and Kalman filter update ***/
             normvec->resize(feats_down_size);
             feats_down_world->resize(feats_down_size);
@@ -996,6 +1071,7 @@ int main(int argc, char** argv)
                         }
                     }
 
+                    capture_preview_pose(time_current);
                     for (int j = 0; j < time_seq[k]; j++)
                     {
                         PointType &point_body_j  = feats_down_body->points[idx+j+1];
@@ -1189,6 +1265,7 @@ int main(int argc, char** argv)
                         }
                     }
 
+                    capture_preview_pose(time_current);
                     for (int j = 0; j < time_seq[k]; j++)
                     {
                         PointType &point_body_j  = feats_down_body->points[idx+j+1];
@@ -1298,6 +1375,7 @@ int main(int argc, char** argv)
 
             t5 = omp_get_wtime();
             /******* Publish points *******/
+            publish_preview(pubPreview);
             if (path_en)                         publish_path(pubPath);
             if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFullRes);
             if (scan_pub_en && scan_body_pub_en) publish_frame_body(pubLaserCloudFullRes_body);
