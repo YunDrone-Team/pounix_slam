@@ -17,6 +17,7 @@
 #include <sys/types.h>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <cmath>
 #include <memory>
 #include <atomic>
@@ -344,6 +345,7 @@ PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
 // Visualization never changes estimator points, voxel sizes or map updates.
 static std::vector<sunray_preview::Pose> preview_poses;
 static bool preview_active = false;
+static size_t preview_point_limit = 12000;
 static void capture_preview_pose(double stamp)
 {
     if (!preview_active || !std::isfinite(stamp) || preview_poses.size() >= 12002) return;
@@ -360,7 +362,7 @@ static void capture_preview_pose(double stamp)
 static void publish_preview(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr& publisher)
 {
     if (!preview_active || preview_poses.size() < 2 || !feats_undistort) return;
-    constexpr size_t max_points = 12000;
+    const size_t max_points = preview_point_limit;
     constexpr size_t point_step = 3 * sizeof(float);
     const size_t count = feats_undistort->size();
     if (count == 0) return;
@@ -687,6 +689,15 @@ int main(int argc, char** argv)
     auto sub_imu = node->create_subscription<sensor_msgs::msg::Imu>(
         imu_topic, rclcpp::SensorDataQoS().keep_last(400), imu_cbk);
     const bool preview_enabled = node->declare_parameter<bool>("preview_dense_enabled", true);
+    // Optional board-specific ceiling for preview DDS traffic, never for estimator input.
+    if (const char* env = std::getenv("SUNRAY_PREVIEW_MAX_POINTS")) {
+        char* end = nullptr;
+        const long value = std::strtol(env, &end, 10);
+        if (end != env && *end == '\0' && value >= 2048 && value <= 12000)
+            preview_point_limit = static_cast<size_t>(value);
+        else
+            RCLCPP_WARN(node->get_logger(), "Ignoring invalid SUNRAY_PREVIEW_MAX_POINTS");
+    }
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubPreview;
     if (preview_enabled) {
         pubPreview = node->create_publisher<sensor_msgs::msg::PointCloud2>(
