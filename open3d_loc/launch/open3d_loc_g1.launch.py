@@ -85,7 +85,7 @@ def generate_launch_description():
                 'voxelsize_fine': 0.1,
                 'threshold_fitness': 0.4,
                 'threshold_fitness_init': init_fitness_threshold,
-                'loc_frequence': 5.0,
+                'localization_period_sec': 5.0,
                 'save_scan': False,
                 'hidden_removal': False,
                 'maxpoints_source': 80000,

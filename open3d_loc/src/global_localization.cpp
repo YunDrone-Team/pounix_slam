@@ -256,8 +256,8 @@ private:
 
     bool save_scan_;
 
-    /// @brief 定位频率(定位间隔时间，多少秒1次)
-    double loc_frequence_;
+    /// @brief 初始化完成后的地图匹配尝试周期，单位为秒。
+    double localization_period_sec_;
 
     /// @brief source点云最大点数量
     int maxpoints_source_ = 50000;
@@ -333,7 +333,6 @@ GloabalLocalization::GloabalLocalization() : Node("global_loc_node"),
     pub_localization_3d_confidence_ = this->create_publisher<std_msgs::msg::Float32>("/localization_3d_confidence", 1);
     pub_localization_3d_delay_ms_ = this->create_publisher<std_msgs::msg::Float32>("/localization_3d_delay_ms", 1);
 
-    loc_frequence_ = 2.0; //
     loc_fitness_ = 0.0;
     // 注册回调函数
     sub_baselink2odom_ = this->create_subscription<nav_msgs::msg::Odometry>(
@@ -366,7 +365,7 @@ GloabalLocalization::GloabalLocalization() : Node("global_loc_node"),
     this->declare_parameter<int>("maxpoints_target", 200000);
 
     // 定位间隔时间
-    this->declare_parameter<double>("loc_frequence", 2.0);
+    localization_period_sec_ = this->declare_parameter<double>("localization_period_sec", 5.0);
 
     /// 定位阈值
     this->declare_parameter<double>("confidence_loc_th", 0.6);
@@ -391,7 +390,6 @@ GloabalLocalization::GloabalLocalization() : Node("global_loc_node"),
     this->get_parameter("save_scan", save_scan_);
     this->get_parameter("maxpoints_source", maxpoints_source_);
     this->get_parameter("maxpoints_target", maxpoints_target_);
-    this->get_parameter("loc_frequence", loc_frequence_);
     this->get_parameter("confidence_loc_th", confidence_loc_th_);
     this->get_parameter("kf_baselink2map/x", kf_param_x_);
     this->get_parameter("kf_baselink2map/y", kf_param_y_);
@@ -947,9 +945,9 @@ void GloabalLocalization::Localization()
         time_this_loc = std::chrono::high_resolution_clock::now();
         time_diff_loc = std::chrono::duration_cast<std::chrono::microseconds>(time_this_loc - time_last_loc).count() / 1000000.0 + loc_cost / 1000.0;
 
-        if (time_diff_loc < loc_frequence_)
+        if (time_diff_loc < localization_period_sec_)
         {
-            int wait_time = int((loc_frequence_ - time_diff_loc) * 1000);
+            int wait_time = int((localization_period_sec_ - time_diff_loc) * 1000);
             open3d::utility::LogInfo("\n\ntime_this_loc: {}, time_last: {},\ntime_diff: {} s, sleep {} ms",
                                      std::chrono::duration_cast<std::chrono::milliseconds>(time_this_loc.time_since_epoch()).count() / 1000.0,
                                      std::chrono::duration_cast<std::chrono::milliseconds>(time_last_loc.time_since_epoch()).count() / 1000.0, time_diff_loc, wait_time);
