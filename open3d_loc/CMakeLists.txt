@@ -122,8 +122,12 @@ ament_target_dependencies(open3d_conversions
 )
 
 # Build global_localization_node
+if(NOT TARGET JsonCpp::JsonCpp)
+    find_package(jsoncpp REQUIRED)
+endif()
 add_executable(global_localization_node src/global_localization.cpp)
 target_link_libraries(global_localization_node
+        JsonCpp::JsonCpp
         ${Open3D_LIBRARIES}
         open3d_registration
         open3d_conversions

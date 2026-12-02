@@ -49,6 +49,8 @@
 #include "open3d_registration/open3d_registration.h"
 #include "open3d_conversions/open3d_conversions.h"
 
+#include "match_observation.hpp"
+
 #define PI 3.1415926
 
 static bool IsFiniteTransformMsg(const geometry_msgs::msg::TransformStamped &transform)
@@ -135,6 +137,7 @@ private:
 
 class GloabalLocalization : public rclcpp::Node
 {
+    MatchObservation observation_;
 private:
     /* data */
 public:
@@ -431,6 +434,7 @@ GloabalLocalization::GloabalLocalization() : Node("global_loc_node"),
     std::string path_map = "";
     this->declare_parameter<std::string>("path_map", "");
     this->get_parameter("path_map", path_map);
+    observation_.openMap(path_map,localization_period_sec_);
     open3d::io::ReadPointCloud(path_map, *pcd_map_ori_);
     if (pcd_map_ori_ == nullptr || pcd_map_ori_->IsEmpty())
     {
@@ -764,6 +768,7 @@ void GloabalLocalization::LocalizationInitialize()
             mat_baselink2map_cur = mat_baselink2map_;
             *pcd_scan = *pcd_scan_cur_;
             lock_scan_.unlock();
+            observation_.begin(true,threshold_fitness_init_);
             lock_mat_odom2map_.lock();
 
             /// 将cropbox转换到对应位置进行裁剪点云
@@ -813,6 +818,8 @@ void GloabalLocalization::LocalizationInitialize()
             loc_cost = std::chrono::duration_cast<std::chrono::microseconds>(loc_e - loc_s).count() / 1000.0;
             RCLCPP_INFO(this->get_logger(), "localization cost: %f ms", loc_cost);
 
+            const int streak=fitness_initial > threshold_fitness_init_ ? count_success+1 : 0;
+            observation_.finish(fitness_initial,streak,streak>=2,reg_matrix);
             if (fitness_initial > threshold_fitness_init_)
             {
                 count_success += 1;
@@ -951,6 +958,7 @@ void GloabalLocalization::Localization()
             open3d::utility::LogInfo("\n\ntime_this_loc: {}, time_last: {},\ntime_diff: {} s, sleep {} ms",
                                      std::chrono::duration_cast<std::chrono::milliseconds>(time_this_loc.time_since_epoch()).count() / 1000.0,
                                      std::chrono::duration_cast<std::chrono::milliseconds>(time_last_loc.time_since_epoch()).count() / 1000.0, time_diff_loc, wait_time);
+            observation_.schedule(wait_time/1000.0);
             std::this_thread::sleep_for(std::chrono::milliseconds(wait_time));
         }
         else
@@ -984,6 +992,7 @@ void GloabalLocalization::Localization()
             *pcd_scan = *pcd_scan_cur_;
             lock_scan_.unlock();
             Eigen::Vector3d cur_loc(mat_baselink2map_cur(0, 3), mat_baselink2map_cur(1, 3), mat_baselink2map_cur(2, 3));
+            observation_.begin(false,threshold_fitness_);
             auto dis_motion = ComputeMotionDis(last_loc_, cur_loc);
             if (dis_motion > dis_updatemap_)
             {
@@ -1045,6 +1054,7 @@ void GloabalLocalization::Localization()
             }
             lock_mat_odom2map_.unlock();
 
+            observation_.finish(loc_fitness_,0,loc_fitness_ > threshold_fitness_,reg_matrix);
             // save_path
             if (save_scan_)
             {
