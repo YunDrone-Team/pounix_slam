@@ -30,7 +30,9 @@ def configured_backend(env_file=None):
     if value is None:
         return DEFAULT_BACKEND
     if value not in LAUNCH_FILES:
-        raise ValueError(f"{VARIABLE}={value!r}: expected pointlio or fastlio")
+        raise ValueError(
+            f"{VARIABLE}={value!r}: expected one of {', '.join(sorted(LAUNCH_FILES))}"
+        )
     return value
 
 
